@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#03080a" />
+<title>代码的浪漫 · ASCII Christmas Tree</title>
+<style>
+  :root{ --codeH:120px; --topH:34px; }
+  *{ margin:0; padding:0; box-sizing:border-box; }
+  html,body{ height:100%; background:#03080a; overflow:hidden; }
+  body{
+    font-family:"SF Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    -webkit-font-smoothing:antialiased;
+    color:#6f8d7e;
+    -webkit-tap-highlight-color:transparent;
+    user-select:none;
+    cursor:crosshair;
+    touch-action:none;
+  }
+  body::after{
+    content:""; position:fixed; inset:0; pointer-events:none; z-index:3;
+    background:
+      radial-gradient(120% 80% at 50% 28%, rgba(18,80,48,.16), transparent 60%),
+      radial-gradient(90% 60% at 50% 110%, rgba(255,180,80,.055), transparent 60%),
+      radial-gradient(130% 110% at 50% 50%, transparent 55%, rgba(0,0,0,.6) 100%);
+  }
+  #scene{ position:fixed; left:0; top:var(--topH); display:block; z-index:0; }
+
+  /* ---------- 终端标题栏 ---------- */
+  .topbar{
+    position:fixed; left:0; right:0; top:0; height:var(--topH); z-index:5;
+    display:flex; align-items:center; gap:10px; padding:0 12px;
+    background:rgba(3,8,10,.78);
+    -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px);
+    border-bottom:1px solid rgba(90,140,110,.12);
+    font-size:10.5px; letter-spacing:.06em; color:#57756a;
+  }
+  .dots{ display:inline-flex; gap:5px; flex:0 0 auto; }
+  .dots i{ width:7px; height:7px; border-radius:50%; opacity:.5; display:block; }
+  .dots i:nth-child(1){ background:#ff5f57; }
+  .dots i:nth-child(2){ background:#febc2e; }
+  .dots i:nth-child(3){ background:#28c840; }
+  .tt{
+    flex:1 1 auto; text-align:center; white-space:nowrap; overflow:hidden;
+    text-overflow:ellipsis; color:#5f8071; font-size:10.5px;
+  }
+  .fps{
+    flex:0 0 auto; font-variant-numeric:tabular-nums; color:#3f6152; font-size:10px;
+    letter-spacing:.08em;
+  }
+  .fps b{ color:#5f9c78; font-weight:400; }
+
+  /* ---------- 底部代码面板 ---------- */
+  .code{
+    position:fixed; left:0; right:0; bottom:0; height:var(--codeH); z-index:4;
+    padding:10px 14px 12px;
+    display:flex; flex-direction:column; justify-content:flex-end;
+    overflow:hidden;
+    background:linear-gradient(180deg, rgba(3,8,10,0) 0%, rgba(3,8,10,.82) 22%, rgba(3,8,10,.97) 55%, #03080a 100%);
+    font-size:10.5px; line-height:1.62; letter-spacing:.01em;
+  }
+  .code .ln{ white-space:pre; color:#6b8a7b; opacity:0; animation:fin .4s ease forwards; }
+  .code .ln::before{
+    content:"·"; color:rgba(90,140,110,.22); display:inline-block; width:14px;
+    margin-left:-14px;
+  }
+  @keyframes fin{ from{ opacity:0; transform:translateY(4px); } to{ opacity:1; transform:none; } }
+  .code .c{ color:#3d5f50; font-style:italic; }
+  .code .k{ color:#7fd8a8; }
+  .code .s{ color:#d6ae6a; }
+  .code .n{ color:#9db8ff; }
+
+  /* ---------- 操作提示 ---------- */
+  .hint{
+    position:fixed; left:0; right:0; bottom:calc(var(--codeH) + 10px); z-index:4;
+    text-align:center; font-size:9.5px; letter-spacing:.24em; color:#375447;
+    pointer-events:none; transition:opacity 1.2s ease;
+  }
+  .hint.off{ opacity:0; }
+</style>
+</head>
+<body>
+
+<canvas id="scene"></canvas>
+
+<div class="topbar" id="topbar">
+  <span class="dots"><i></i><i></i><i></i></span>
+  <span class="tt">~/code/christmas_tree.py</span>
+  <span class="fps"><b id="fps">30</b> fps</span>
+</div>
+
+<div class="hint" id="hint">点击画面 · 落一场雪</div>
+
+<div class="code" id="code"><div id="codeInner"></div></div>
+
+<script>
+(function(){
+  'use strict';
+
+  var cv = document.getElementById('scene');
+  var ctx = cv.getContext('2d', { alpha:false });
+  var fpsEl = document.getElementById('fps');
+  var codeEl = document.getElementById('code');
+  var codeInner = document.getElementById('codeInner');
+  var hintEl = document.getElementById('hint');
+
+  var TAU = Math.PI * 2;
+  var rand = Math.random;
+  function pick(a){ return a[(rand()*a.length)|0]; }
+
+  var W = 0, H = 0, dpr = 1;
+  var fontSize = 14, cellW = 9, cellH = 15, cols = 40, rows = 30;
+  var FONT_FAMILY = '"SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
+  var TOP_H = 34;
+
+  var scene = null;
+  var snow = [];
+  var burst = [];
+  var revealStart = 0;
+  var grown = false;
+
+  /* ================= 布局 ================= */
+  function layout(){
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    var codeH = Math.round(Math.min(178, Math.max(78, vh * 0.17)));
+    document.documentElement.style.setProperty('--codeH', codeH + 'px');
+
+    W = vw;
+    H = Math.max(220, vh - TOP_H - codeH);
+
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cv.style.top = TOP_H + 'px';
+    cv.style.width = W + 'px';
+    cv.style.height = H + 'px';
+    cv.width = Math.round(W * dpr);
+    cv.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    var narrow = W < 560;
+    var tc = narrow ? 54 : 104;
+    var tr = narrow ? 48 : 40;
+    fontSize = Math.sqrt((W * H) / (tc * tr * 0.636));
+    fontSize = Math.max(8.5, Math.min(22, fontSize));
+
+    cellW = fontSize * 0.6;
+    cellH = fontSize * 1.06;
+    cols = Math.max(22, Math.floor(W / cellW));
+    rows = Math.max(18, Math.floor(H / cellH));
+
+    ctx.font = fontSize.toFixed(1) + 'px ' + FONT_FAMILY;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    buildScene();
+    initSnow();
+
+    grown = false;
+    revealStart = performance.now();
+  }
+
+  /* ================= 场景构建 ================= */
+  function mk(x, y, ch, col, kind, b){
+    return {
+      x: x, y: y, ch: ch, col: col, kind: kind,
+      px: (x + 0.5) * cellW,
+      py: (y + 0.5) * cellH,
+      ph: rand() * TAU,
+      b: (b === undefined) ? 1 : b
+    };
+  }
+
+  function buildScene(){
+    var cx = (cols - 1) / 2;
+
+    /* --- 底部横幅尺寸先定，再给树留空间 --- */
+    var text = cols >= 78 ? 'MERRY CHRISTMAS' : 'MERRY XMAS';
+    var gwid = 5, ghigh = 7, ggap = 2;
+    var totalCols = text.length * (gwid + ggap) - ggap;
+    var bs = Math.min((cols * 0.80) / totalCols, 1.05);
+    var bannerTop = rows - (ghigh * bs) - 1.2;
+
+    var treeTop = Math.max(4, Math.round(rows * 0.08));
+    var treeBottom = Math.max(treeTop + 9, Math.floor(bannerTop - 3.0));
+    var treeH = Math.max(8, treeBottom - treeTop);
+    var maxHalf = Math.min(cols * 0.34, treeH * 0.5);
+
+    /* 横幅宽度跟着树走，避免比树还抢戏 */
+    bs = Math.min(bs, (maxHalf * 4 + 8) / totalCols, 1.05);
+
+    var greens = ['#0d5228', '#137038', '#1a9048', '#22b258', '#3ad974', '#77f39b', '#bdfdd0'];
+    var pts = [];
+
+    /* --- 树冠 --- */
+    for (var y = treeTop; y <= treeBottom; y++){
+      var t = (y - treeTop) / treeH;
+      var w = Math.max(0.7, maxHalf * Math.pow(t, 1.06) * (0.93 + 0.07 * Math.cos(t * 33)));
+      var wi = Math.round(w);
+      for (var x = -wi; x <= wi; x++){
+        var r = Math.min(1, Math.abs(x) / w);
+        if (rand() > 0.995 - 0.42 * r * r) continue;
+        var ch;
+        if (r > 0.86) ch = pick(['.', ':', '\u00b7']);
+        else if (r > 0.64) ch = pick([':', '.', '*', '\u00b7']);
+        else ch = (rand() < 0.74) ? '#' : pick(['@', '%', '*']);
+        var gi = Math.floor((0.14 + (1 - r) * 0.52 + rand() * 0.34) * greens.length);
+        if (gi < 0) gi = 0;
+        if (gi > greens.length - 1) gi = greens.length - 1;
+        pts.push(mk(Math.round(cx + x), y, ch, greens[gi], 'tree',
+          (0.7 + rand() * 0.3) * (0.92 + 0.08 * Math.sin(y * 0.95))));
+      }
+    }
+
+    /* --- 金链（前半圈螺旋）--- */
+    var turns = 6.2;
+    var golds = ['#c99a3e', '#e0b050', '#ffe08a'];
+    for (var k = 0; k < 480; k++){
+      var kt = k / 480;
+      var ky = treeTop + kt * treeH;
+      var kw = maxHalf * Math.pow(kt, 1.06) * (0.93 + 0.07 * Math.cos(kt * 33));
+      var ang = kt * turns * TAU;
+      if (Math.sin(ang) < 0.05) continue;
+      var gx = Math.round(cx + Math.cos(ang) * kw * 0.94);
+      if (rand() > 0.86) continue;
+      pts.push(mk(gx, Math.round(ky), pick(['*', '+', 'o', '\u00b7']), pick(golds), 'garland', 0.65 + rand() * 0.35));
+    }
+
+    /* --- 彩球 --- */
+    var balls = ['#ff4d4d', '#e0303f', '#ffd166', '#ff7a59'];
+    var orn = 0;
+    for (var i = 0; i < pts.length && orn < 34; i++){
+      var p = pts[i];
+      if (p.kind !== 'tree') continue;
+      if (rand() > 0.014) continue;
+      p.kind = 'orn';
+      p.ch = pick(['o', 'O', '@', '\u25cf']);
+      p.col = pick(balls);
+      p.b = 1;
+      orn++;
+    }
+
+    /* --- 礼物盒：摆在树两侧的地面上 --- */
+    var gifts = [];
+    var defs = [
+      { side: -1, gap: 1.0, w: 6, h: 4, dy: 0, col: '#b8323d', rib: '#e8b45a' },
+      { side:  1, gap: 1.0, w: 6, h: 3, dy: 1, col: '#2f6fb5', rib: '#e8b45a' },
+      { side: -1, gap: 4.2, w: 4, h: 3, dy: 1, col: '#b8802f', rib: '#f2e0b0' },
+      { side:  1, gap: 4.2, w: 4, h: 4, dy: 0, col: '#7a4fb0', rib: '#e8b45a' }
+    ];
+    var placed = [];
+    for (var d = 0; d < defs.length; d++){
+      var g = defs[d];
+      var gcx = cx + g.side * (maxHalf + g.gap + g.w * 0.5);
+      var x0 = Math.round(gcx - g.w / 2);
+      if (x0 < 1 || x0 + g.w > cols - 1) continue;
+      var y0 = treeBottom - g.h + 1 + g.dy;
+      var clash = false;
+      for (var pz = 0; pz < placed.length; pz++){
+        var o = placed[pz];
+        if (x0 < o.x + o.w + 1 && x0 + g.w + 1 > o.x && y0 < o.y + o.h && y0 + g.h > o.y){ clash = true; break; }
+      }
+      if (clash) continue;
+      placed.push({ x: x0, y: y0, w: g.w, h: g.h });
+      for (var gy = 0; gy < g.h; gy++){
+        for (var gxi = 0; gxi < g.w; gxi++){
+          var border = (gy === 0 || gy === g.h - 1 || gxi === 0 || gxi === g.w - 1);
+          var ribbon = (gxi === Math.floor(g.w / 2));
+          var chr, col;
+          if (gy === 0){ chr = '#'; col = g.rib; }
+          else if (border){ chr = '#'; col = g.col; }
+          else if (ribbon){ chr = '|'; col = g.rib; }
+          else { chr = '='; col = g.col; }
+          gifts.push(mk(x0 + gxi, y0 + gy, chr, col, 'gift', border ? 1 : 0.72));
+        }
+      }
+    }
+
+    scene = {
+      pts: pts,
+      gifts: gifts,
+      cx: cx,
+      treeTop: treeTop,
+      treeBottom: treeBottom,
+      treeH: treeH,
+      maxHalf: maxHalf,
+      star: { x: cx, y: treeTop - 2 },
+      banner: {
+        text: text, s: bs, gw: gwid, gh: ghigh, gap: ggap,
+        total: totalCols,
+        startX: (cols - totalCols * bs) / 2,
+        baseY: bannerTop
+      }
+    };
+  }
+
+  /* ================= 雪 ================= */
+  function newFlake(init){
+    var depth = rand();
+    return {
+      x: rand() * W,
+      y: init ? rand() * H : -12,
+      vy: 9 + depth * 34,
+      vx: -5 + rand() * 10,
+      size: fontSize * (0.34 + depth * 0.7),
+      ch: pick(['\u00b7', '.', '*', '+', '\u02d9']),
+      a: 0.12 + depth * 0.6,
+      ph: rand() * TAU,
+      front: depth > 0.74
+    };
+  }
+
+  function initSnow(){
+    snow = [];
+    var n = Math.round(Math.min(280, Math.max(120, W * H / 2600)));
+    for (var i = 0; i < n; i++) snow.push(newFlake(true));
+  }
+
+  /* ================= 绘制 ================= */
+  var lastDraw = 0, lastFrame = 0, frames = 0;
+
+  function loop(now){
+    requestAnimationFrame(loop);
+    if (now - lastDraw < 32) return;
+    var dt = Math.min(0.06, (now - lastDraw) / 1000);
+    lastDraw = now;
+
+    frames++;
+    if (now - lastFrame > 700){
+      fpsEl.textContent = Math.round(frames * 1000 / (now - lastFrame));
+      frames = 0;
+      lastFrame = now;
+    }
+
+    draw(now / 1000, dt, now);
+  }
+
+  function draw(t, dt, now){
+    /* 背景 */
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#03080a';
+    ctx.fillRect(0, 0, W, H);
+
+    var elapsed = now - revealStart;
+    var p = Math.min(1, elapsed / 3800);
+    p = 1 - Math.pow(1 - p, 3);
+    var revealY = scene.treeTop - 3 + (scene.treeBottom - scene.treeTop + 5) * p;
+    if (p >= 1) grown = true;
+
+    /* 后层雪 */
+    updateSnow(t, dt);
+    drawSnow(false, t);
+
+    /* 树根处的暖光 */
+    var gx0 = W * 0.5;
+    var gy0 = (scene.treeBottom + 2.2) * cellH;
+    var gR = W * 0.42;
+    ctx.save();
+    ctx.translate(gx0, gy0);
+    ctx.scale(1, (cellH * 4.5) / gR);
+    var rg = ctx.createRadialGradient(0, 0, 0, 0, 0, gR);
+    rg.addColorStop(0, 'rgba(46,180,104,.075)');
+    rg.addColorStop(0.55, 'rgba(46,180,104,.03)');
+    rg.addColorStop(1, 'rgba(46,180,104,0)');
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = rg;
+    ctx.fillRect(-gR, -gR, gR * 2, gR * 2);
+    ctx.restore();
+
+    /* 树 + 礼物 */
+    var swayBase = Math.sin(t * 0.85) * 0.9;
+    var flick = 0.93 + 0.07 * Math.sin(t * 1.7);
+
+    ctx.font = fontSize.toFixed(1) + 'px ' + FONT_FAMILY;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (var i = 0; i < scene.pts.length; i++){
+      var q = scene.pts[i];
+      if (q.y > revealY + 1) continue;
+      var a = 1;
+      if (q.y > revealY - 2) a = Math.max(0, 1 - (q.y - (revealY - 2)) / 3);
+      if (a <= 0.02) continue;
+
+      var tf = (q.y - scene.treeTop) / scene.treeH;
+      var sway = swayBase * tf * tf;
+
+      var alpha = a * q.b * flick;
+      if (q.kind === 'orn') alpha *= 0.55 + 0.45 * Math.sin(t * 2.3 + q.ph);
+      else if (q.kind === 'garland') alpha *= 0.6 + 0.4 * Math.sin(t * 1.9 + q.ph);
+
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      ctx.fillStyle = q.col;
+      ctx.fillText(q.ch, q.px + sway * cellW, q.py);
+    }
+
+    for (var j = 0; j < scene.gifts.length; j++){
+      var g = scene.gifts[j];
+      if (g.y > revealY + 2) continue;
+      ctx.globalAlpha = g.b * flick;
+      ctx.fillStyle = g.col;
+      ctx.fillText(g.ch, g.px, g.py);
+    }
+
+    /* 星星 */
+    if (elapsed > 120) drawStar(t, now);
+
+    /* 底部 ASCII 横幅 */
+    drawBanner(t, Math.min(1, Math.max(0, (elapsed - 1600) / 1400)));
+
+    /* 前层雪 + 爆发雪 */
+    drawSnow(true, t);
+    drawBurst(dt);
+  }
+
+  function drawStar(t, now){
+    var s = scene.star;
+    var px = (s.x + 0.5) * cellW;
+    var py = (s.y + 0.5) * cellH;
+    var pulse = 0.72 + 0.28 * Math.sin(t * 2.4);
+    var R = fontSize * 3.6 * pulse;
+
+    var g = ctx.createRadialGradient(px, py, 0, px, py, R);
+    g.addColorStop(0, 'rgba(255,232,160,.55)');
+    g.addColorStop(0.42, 'rgba(255,198,88,.15)');
+    g.addColorStop(1, 'rgba(255,180,60,0)');
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(px, py, R, 0, TAU);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+
+    ctx.strokeStyle = 'rgba(255,214,120,' + (0.35 + 0.3 * pulse).toFixed(2) + ')';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(px - R * 0.92, py);
+    ctx.lineTo(px + R * 0.92, py);
+    ctx.moveTo(px, py - R * 0.92);
+    ctx.lineTo(px, py + R * 0.92);
+    ctx.stroke();
+
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ffe9a8';
+    ctx.font = (fontSize * 1.25).toFixed(1) + 'px ' + FONT_FAMILY;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('\u2726', px, py);
+    ctx.font = fontSize.toFixed(1) + 'px ' + FONT_FAMILY;
+  }
+
+  var GLYPH = {
+    M: ['10001','11011','10101','10001','10001','10001','10001'],
+    E: ['11111','10000','10000','11110','10000','10000','11111'],
+    R: ['11110','10001','10001','11110','10100','10010','10001'],
+    Y: ['10001','10001','01010','00100','00100','00100','00100'],
+    C: ['01110','10001','10000','10000','10000','10001','01110'],
+    H: ['10001','10001','10001','11111','10001','10001','10001'],
+    I: ['11111','00100','00100','00100','00100','00100','11111'],
+    S: ['01111','10000','10000','01110','00001','00001','11110'],
+    T: ['11111','00100','00100','00100','00100','00100','00100'],
+    A: ['01110','10001','10001','11111','10001','10001','10001'],
+    X: ['10001','10001','01010','00100','01010','10001','10001'],
+    ' ': ['00000','00000','00000','00000','00000','00000','00000']
+  };
+
+  function drawBanner(t, fade){
+    if (fade <= 0.01 || !scene.banner) return;
+    var b = scene.banner;
+    var text = b.text, gw = b.gw, gh = b.gh, gap = b.gap, s = b.s;
+    var startX = b.startX, baseY = b.baseY;
+    var bw = cellW * s * 0.9;
+    var bh = cellH * s * 0.9;
+
+    for (var i = 0; i < text.length; i++){
+      var gl = GLYPH[text[i]];
+      if (!gl) continue;
+      for (var gy = 0; gy < gh; gy++){
+        var row = gl[gy];
+        for (var gx = 0; gx < gw; gx++){
+          if (row.charAt(gx) !== '1') continue;
+          var shimmer = 0.55 + 0.45 * Math.sin(t * 1.5 + i * 0.45 + gy * 0.35);
+          ctx.globalAlpha = Math.max(0, Math.min(1, fade * shimmer * 0.95));
+          ctx.fillStyle = '#c9a24a';
+          var x = (startX + (i * (gw + gap) + gx) * s) * cellW;
+          var y = (baseY + gy * s) * cellH;
+          ctx.fillRect(x + (cellW - bw) / 2, y + (cellH - bh) / 2, bw, bh);
+        }
+      }
+    }
+  }
+
+  function updateSnow(t, dt){
+    for (var i = 0; i < snow.length; i++){
+      var f = snow[i];
+      f.y += f.vy * dt;
+      f.x += (f.vx + Math.sin(t * 0.9 + f.ph) * 7) * dt;
+      if (f.y > H + 14){ f.y = -12; f.x = rand() * W; }
+      if (f.x < -14) f.x = W + 10;
+      else if (f.x > W + 14) f.x = -10;
+    }
+  }
+
+  function drawSnow(front, t){
+    for (var i = 0; i < snow.length; i++){
+      var f = snow[i];
+      if (f.front !== front) continue;
+      ctx.font = f.size.toFixed(1) + 'px ' + FONT_FAMILY;
+      ctx.globalAlpha = f.a * (0.72 + 0.28 * Math.sin(t * 1.6 + f.ph));
+      ctx.fillStyle = '#dff3ea';
+      ctx.fillText(f.ch, f.x, f.y);
+    }
+    ctx.font = fontSize.toFixed(1) + 'px ' + FONT_FAMILY;
+  }
+
+  function drawBurst(dt){
+    for (var i = burst.length - 1; i >= 0; i--){
+      var b = burst[i];
+      b.vy += 190 * dt;
+      b.vx *= 0.985;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.life -= dt * 0.62;
+      if (b.life <= 0){ burst.splice(i, 1); continue; }
+      ctx.font = b.size.toFixed(1) + 'px ' + FONT_FAMILY;
+      ctx.globalAlpha = Math.max(0, b.life) * 0.9;
+      ctx.fillStyle = '#eaf7f0';
+      ctx.fillText(b.ch, b.x, b.y);
+    }
+    ctx.font = fontSize.toFixed(1) + 'px ' + FONT_FAMILY;
+  }
+
+  /* ================= 交互 ================= */
+  function splash(clientX, clientY){
+    var x = clientX;
+    var y = clientY - TOP_H;
+    for (var i = 0; i < 56; i++){
+      var a = rand() * TAU;
+      var sp = 30 + rand() * 210;
+      burst.push({
+        x: x, y: y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp - 36,
+        life: 0.8 + rand() * 0.6,
+        size: fontSize * (0.5 + rand() * 1.0),
+        ch: pick(['*', '\u00b7', '+', '\u2726', '.'])
+      });
+    }
+    hintEl.classList.add('off');
+  }
+
+  window.addEventListener('pointerdown', function(e){
+    splash(e.clientX, e.clientY);
+  }, { passive: true });
+
+  /* ================= 代码面板打字 ================= */
+  var CODE = [
+    '# christmas_tree.py · 把一棵树写进终端',
+    'import random, math',
+    '',
+    'ROWS, COLS = 40, 84',
+    'GREEN = ["#0d5228", "#1a9048", "#3ad974", "#bdfdd0"]',
+    'GOLD, BLOOD = "#e0b050", "#ff4d4d"',
+    '',
+    'def cone(y, h, max_w):',
+    '    t = y / h',
+    '    return max_w * t ** 1.06',
+    '',
+    'for y in range(TREE_H):',
+    '    w = cone(y, TREE_H, MAX_W)',
+    '    for x in range(-w, w + 1):',
+    '        r = abs(x) / w',
+    '        if random() > 1 - r ** 2 * 0.9:',
+    '            tty.write(x, y, choice(".:#%*@"),',
+    '                      GREEN[int(r * 5)])',
+    '',
+    '# 金链：绕着树身螺旋地爬',
+    'for k in range(480):',
+    '    t = k / 480',
+    '    ang = t * 6.2 * 2 * pi',
+    '    if sin(ang) > 0.05:',
+    '        tty.write(cos(ang) * cone(t, 1, MAX_W),',
+    '                  t, "*", GOLD)',
+    '',
+    '# 最后，把星星点上',
+    'tty.write(0, 0, "*", glow(GOLD), fps=30)',
+    'print("MERRY CHRISTMAS")'
+  ];
+
+  function esc(s){
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function kw(s){
+    return esc(s)
+      .replace(/\b(import|from|for|in|if|else|def|return|range|while|not|and|or|True|False|None|print|lambda|with|as|pi|sin|cos|random)\b/g, '<span class="k">$1</span>')
+      .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="n">$1</span>');
+  }
+  function hl(line){
+    var html = '';
+    var last = 0;
+    var re = /("[^"]*")|(#.*$)/g;
+    var m;
+    while ((m = re.exec(line)) !== null){
+      html += kw(line.slice(last, m.index));
+      if (m[1]) html += '<span class="s">' + esc(m[1]) + '</span>';
+      else html += '<span class="c">' + esc(m[2]) + '</span>';
+      last = re.lastIndex;
+    }
+    html += kw(line.slice(last));
+    return html;
+  }
+
+  var codeIdx = 0;
+  function typeCode(){
+    if (codeIdx === 0) codeInner.innerHTML = '';
+    var d = document.createElement('div');
+    d.className = 'ln';
+    d.innerHTML = hl(CODE[codeIdx]);
+    codeInner.appendChild(d);
+    codeIdx++;
+
+    var delay = 300 + Math.min(220, CODE[codeIdx - 1].length * 7);
+    if (codeIdx >= CODE.length){
+      codeIdx = 0;
+      delay = 4200;
+    }
+    window.setTimeout(typeCode, delay);
+  }
+
+  /* ================= 启动 ================= */
+  var rTimer = null;
+  window.addEventListener('resize', function(){
+    if (rTimer) clearTimeout(rTimer);
+    rTimer = setTimeout(layout, 200);
+  });
+
+  function boot(){
+    layout();
+    requestAnimationFrame(loop);
+    window.setTimeout(typeCode, 900);
+    window.setTimeout(function(){ hintEl.classList.add('off'); }, 7000);
+  }
+
+  if (document.fonts && document.fonts.ready){
+    document.fonts.ready.then(boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+</body>
+</html>
